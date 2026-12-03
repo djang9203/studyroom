@@ -796,7 +796,7 @@ setInterval(()=>syncNow(),60000);
 
 /* ================= 자동 업데이트 =================
    웹 주소로 열었을 때만 동작: 5분마다 새 버전을 확인하고, 아무 창도 열려 있지 않을 때 새로고침 */
-const APP_VERSION='2026-12-03.1';
+const APP_VERSION='2026-12-03.2';
 async function checkUpdate(){
   if(!/^https?:/.test(location.protocol)) return;
   if(document.querySelector('.scrim.on')||$('#admin').classList.contains('on')) return;
@@ -855,6 +855,14 @@ window.addEventListener('storage',e=>{if(e.key===KEY){load();render();}});
 let wl=null; async function wake(){try{if('wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null);}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wake();autoCheckout();render();}});
 document.addEventListener('pointerdown',wake,{once:true});
+// 화면을 한 번 터치하면 자동으로 전체화면 (태블릿용 · 업데이트로 새로고침된 뒤에도 다시 적용)
+function goFull(){
+  const el=document.documentElement;
+  if(document.fullscreenElement||document.webkitFullscreenElement) return;
+  const f=el.requestFullscreen||el.webkitRequestFullscreen; if(!f) return;
+  try{const r=f.call(el,{navigationUI:'hide'}); if(r&&r.catch) r.catch(()=>{});}catch(e){}
+}
+document.addEventListener('click',goFull,true);
 autoCheckout(); render(); tick();
 setInterval(tick,1000);
 setInterval(()=>{autoCheckout(); if(!document.querySelector('.scrim.on')) render(); if($('#admin').classList.contains('on')&&tab==='now') drawAdmin();},30000);
