@@ -6,6 +6,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>자습실 좌석관리</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#2b3440">
 <style>
 :root{
   --bg:#f4f2ee; --panel:#ffffff; --ink:#1d1f24; --ink2:#5b606b; --ink3:#9aa0aa;
@@ -792,7 +796,7 @@ setInterval(()=>syncNow(),60000);
 
 /* ================= 자동 업데이트 =================
    웹 주소로 열었을 때만 동작: 5분마다 새 버전을 확인하고, 아무 창도 열려 있지 않을 때 새로고침 */
-const APP_VERSION='2026-11-23.4';
+const APP_VERSION='2026-12-03.1';
 async function checkUpdate(){
   if(!/^https?:/.test(location.protocol)) return;
   if(document.querySelector('.scrim.on')||$('#admin').classList.contains('on')) return;
@@ -839,6 +843,9 @@ function startMonitor(){
   setInterval(tick,1000); setInterval(pollMonitor,30000);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pollMonitor();});
 }
+
+/* 앱 설치(홈 화면에서 전체화면 실행)용 */
+if('serviceWorker' in navigator&&location.protocol==='https:'){try{navigator.serviceWorker.register('sw.js');}catch(e){}}
 
 /* ================= 시작 ================= */
 if(MON){ startMonitor(); return; }
