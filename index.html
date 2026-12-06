@@ -120,6 +120,15 @@ textarea.inp{font-size:17px;min-height:84px;resize:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .chip{border:1.5px solid #e6b8ae;background:#fff;color:var(--warn);border-radius:999px;padding:8px 14px;font-size:15px;font-weight:600}
 .chip.on{background:var(--warn);color:#fff;border-color:var(--warn)}
+.awaypick{background:var(--amber-soft);border-radius:14px;padding:14px 16px;margin-bottom:6px}
+.awaypick .lbl{font-size:14px;font-weight:700;color:#7a4f12;margin:2px 0 8px}
+.awaypick .chip{border-color:#e2c48f;color:#7a4f12;font-size:16px;padding:10px 16px}
+.awaypick .chip.on{background:var(--amber);border-color:var(--amber);color:#fff}
+.tbtns{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.tbtns button{background:#fff;border:2px solid #e2c48f;border-radius:12px;padding:12px 4px;font-size:19px;font-weight:800;color:var(--ink);line-height:1.25}
+.tbtns button small{display:block;font-size:12px;font-weight:600;color:var(--ink2)}
+.tbtns button:disabled{opacity:.35}
+.tbtns button:not(:disabled):active{background:var(--amber);color:#fff}
 .actions{display:flex;gap:10px;margin-top:20px}
 .btn{flex:1;font-size:19px;font-weight:700;padding:17px;border-radius:14px;background:var(--line);color:var(--ink)}
 .btn.pri{background:var(--accent);color:var(--accent-ink)}
@@ -302,7 +311,7 @@ const MON=new URLSearchParams(location.search).get('view')==='monitor';
 let remote=null; // {rows:[[좌석,위치,상태,이름,입실,이용시간,비고]], sentAt}
 const BUILTIN_SYNC='https://script.google.com/macros/s/AKfycbwCS5Ab3XRslJnU_uWD6T8IxhML0Hb1OUr5PXrujPbJioqfWxXYTqQAtmSL-99Q8tOxIQ/exec';
 const DEFAULTS={
-  settings:{title:'SDH 자습실',layout:'room',seatCount:43,cols:9,closeTime:'00:00',openTime:'09:00',syncUrl:'',awayLimit:30,pin:'0000',disabled:[]},
+  settings:{title:'SDH 자습실',layout:'room',seatCount:43,cols:9,closeTime:'00:00',openTime:'09:00',syncUrl:'',awayLimit:30,awayOptions:'10,20,30,40',awayReasons:'화장실,전화,식사,간식,질문·상담,기타',pin:'0000',disabled:[]},
   active:{},      // seatNo -> sessionId
   sessions:[],    // {id,seat,name,start,end,endType}
   reports:[]      // {id,seat,time,name,sessionId,types[],memo,resolved}
@@ -356,7 +365,11 @@ function isClosed(at){
   return cm<om ? (t>=cm&&t<om) : (t>=cm||t<om);
 }
 const tLabel=t=>t==='00:00'?'밤 12시(자정)':t;
-const awayMs=()=>(+db.settings.awayLimit||30)*60000;
+/* 자리 비움: 학생이 사유와 시간(10/20/30/40분)을 고름. 고른 시간 안에 안 돌아오면 자동 퇴실 */
+function awayOpts(){const a=String(db.settings.awayOptions||'').split(/[,\s]+/).map(Number).filter(n=>n>=5&&n<=120);return a.length?[...new Set(a)].sort((x,y)=>x-y):[10,20,30,40];}
+function awayReasons(){const a=String(db.settings.awayReasons||'').split(',').map(x=>x.trim()).filter(Boolean);return a.length?a:['화장실','전화','식사','간식','질문·상담','기타'];}
+const awayMax=()=>Math.max(...awayOpts());
+const awayMs=s=>((s&&s.awayMin)||awayMax())*60000;
 function autoCheckout(){
   if(MON) return;
   const now=Date.now(); let changed=false;
@@ -364,11 +377,11 @@ function autoCheckout(){
     const s=byId(db.active[seat]);
     if(!s){delete db.active[seat];changed=true;continue;}
     const c=cutoffFor(s.start);
-    const awayEnd=s.away?s.away+awayMs():Infinity;
+    const awayEnd=s.away?s.away+awayMs(s):Infinity;
     if(now>=Math.min(c,awayEnd)){
-      if(awayEnd<=c){s.end=awayEnd;s.endType='away';(s.awayLog=s.awayLog||[]).push({start:s.away,end:awayEnd});}
+      if(awayEnd<=c){s.end=awayEnd;s.endType='away';(s.awayLog=s.awayLog||[]).push({start:s.away,end:awayEnd,min:s.awayMin,reason:s.awayReason,late:true});}
       else{s.end=c;s.endType='auto';}
-      s.away=null; delete db.active[seat];changed=true;
+      s.away=null; s.awayMin=null; s.awayReason=null; delete db.active[seat];changed=true;
     }
   }
   if(changed){save();render();}
@@ -397,14 +410,14 @@ function seatBtn(n,dis,extra){
     const st=r?r[2]:'';
     if(st==='사용 불가') return `<button class="seat off${pos}" disabled><span class="no">${n}</span><span class="st" style="color:var(--ink3)">사용 불가</span></button>`;
     if(st==='사용 중') return `<button class="seat busy${pos}" disabled><span class="no">${n}</span><span><div class="nm">${esc(r[3])}</div><div class="tm">${esc(r[4])}~</div></span></button>`;
-    if(st==='자리 비움'){const back=(String(r[6]).match(/(\d{1,2}:\d{2})까지/)||[])[1]||'';
-      return `<button class="seat away${pos}" disabled><span class="no">${n}</span><span><div class="nm">${esc(r[3])}</div><div class="tm">비움${back?'·'+back+'까지':''}</div></span></button>`;}
+    if(st==='자리 비움'){const note=String(r[6]);const back=(note.match(/(\d{1,2}:\d{2})까지/)||[])[1]||'';const first=note.split(' · ')[0];const why=/부터|까지/.test(first)?'비움':first;
+      return `<button class="seat away${pos}" disabled><span class="no">${n}</span><span><div class="nm">${esc(r[3])}</div><div class="tm">${esc(why)}${back?'·'+back+'까지':''}</div></span></button>`;}
     return `<button class="seat${pos}" disabled style="cursor:default"><span class="no">${n}</span><span class="st">${r?'빈 좌석':'-'}</span></button>`;
   }
   if(dis.has(n)) return `<button class="seat off${pos}" disabled><span class="no">${n}</span><span class="st" style="color:var(--ink3)">사용 불가</span></button>`;
   const sid=db.active[n]; const s=sid&&byId(sid);
-  if(s&&s.away){const left=Math.ceil((s.away+awayMs()-Date.now())/60000);
-    return `<button class="seat away${left<=5?' late':''}${pos}" data-seat="${n}"><span class="no">${n}</span><span><div class="nm">${esc(s.name)}</div><div class="tm">비움·${Math.max(0,left)}분</div></span></button>`;}
+  if(s&&s.away){const left=Math.ceil((s.away+awayMs(s)-Date.now())/60000);
+    return `<button class="seat away${left<=5?' late':''}${pos}" data-seat="${n}"><span class="no">${n}</span><span><div class="nm">${esc(s.name)}</div><div class="tm">${esc(s.awayReason||'비움')}·${Math.max(0,left)}분</div></span></button>`;}
   if(s) return `<button class="seat busy${pos}" data-seat="${n}"><span class="no">${n}</span><span><div class="nm">${esc(s.name)}</div><div class="tm">${hm(s.start)}~ · ${dur(Date.now()-s.start)}</div></span></button>`;
   if(isClosed()) return `<button class="seat shut${pos}" data-seat="${n}"><span class="no">${n}</span><span class="st">운영 종료</span></button>`;
   return `<button class="seat${pos}" data-seat="${n}"><span class="no">${n}</span><span class="st">입실 가능</span></button>`;
@@ -428,14 +441,14 @@ function render(){
     for(const n of seatList()) html+=seatBtn(n,dis);
   }
   g.innerHTML=html; $('#freeCnt').textContent=free; $('#busyCnt').textContent=busy;
-  const L=db.settings.awayLimit;
+  const L=awayMax();
   const rb=$('#ruleBar');
   if(MON){ monitorBar(rb); }
   else { rb.classList.toggle('shut',isClosed());
   if(isClosed()) rb.innerHTML=`<b>지금은 자습실 운영 시간이 아닙니다.</b> ${db.settings.openTime}부터 입실할 수 있어요. 아직 자리에 있다면 퇴실은 할 수 있어요.`;
-  else rb.innerHTML=`<b>${L}분 이상 자리를 비우면 자동 퇴실</b>됩니다. 식사·다른 학원 등으로 자리를 맡아 둘 수 없어요. 잠깐 나갈 땐 내 좌석을 눌러 '자리 비움'을 누르세요.`;
+  else rb.innerHTML=`<b>${L}분 이상 자리를 비우면 자동 퇴실</b>됩니다. 다른 학원에 가거나 오래 나갈 땐 꼭 퇴실하세요. 잠깐 나갈 땐 내 좌석을 눌러 '자리 비움'에서 사유와 시간을 고르세요.`;
   }
-  $('#inRule').textContent=`${L}분 이상 자리를 비우면 자동 퇴실되며, 식사·다른 학원 등으로 자리를 맡아 둘 수 없다는 것을 알고 있습니다.`;
+  $('#inRule').textContent=`자리를 비울 땐 사유와 시간(최대 ${L}분)을 고르고, 그 시간 안에 돌아오지 않으면 자동 퇴실된다는 것을 알고 있습니다. 다른 학원 등으로 자리를 맡아 둘 수 없습니다.`;
   $('#closeInfo').textContent='· 운영 '+db.settings.openTime+' ~ '+tLabel(db.settings.closeTime)+' · 마감까지 퇴실하지 않은 좌석은 자동 퇴실(미퇴실 기록)';
   const open=db.reports.filter(r=>!r.resolved).length;
   const rc=$('#repCnt'); rc.hidden=!open; rc.textContent=open;
@@ -511,21 +524,37 @@ let outSeat=0;
 function openOut(n){
   outSeat=n; const s=byId(db.active[n]); if(!s) return;
   $('#outSeat').textContent=n;
-  const L=db.settings.awayLimit;
+  const L=awayMax();
   $('#outInfo').innerHTML=`<b>${esc(s.name)}</b><br>입실 ${md(s.start)} ${hm(s.start)} · 이용 ${dur(Date.now()-s.start)}`+
-    (s.away?`<br><span style="color:var(--amber);font-weight:700">${hm(s.away)}부터 자리 비움 · ${hm(s.away+awayMs())}까지 안 돌아오면 자동 퇴실</span>`:'');
+    (s.away?`<br><span style="color:var(--amber);font-weight:700">${esc(s.awayReason||'자리 비움')} · ${hm(s.away)}부터 · ${hm(s.away+awayMs(s))}까지 안 돌아오면 자동 퇴실</span>`:'');
   $('#awayArea').innerHTML=s.away
     ? `<button class="bigbtn back" id="backBtn">자리로 돌아왔어요</button>`
-    : `<button class="bigbtn away" id="awayBtn">잠깐 자리 비움 (최대 ${L}분)</button><div class="hint" style="text-align:center">화장실·전화 등 잠깐만 사용하세요. 식사·다른 학원은 퇴실해야 합니다.</div>`;
+    : `<button class="bigbtn away" id="awayBtn">잠깐 자리 비움 (최대 ${L}분)</button><div class="hint" style="text-align:center">다른 학원에 가거나 오래 나갈 땐 아래에서 퇴실하세요.</div>`;
   const ab=$('#awayBtn'), bb=$('#backBtn');
-  if(ab) ab.onclick=()=>{s.away=Date.now();save();closeModals();render();toast(`${outSeat}번 자리 비움 · ${hm(s.away+awayMs())}까지 돌아오세요`);};
-  if(bb) bb.onclick=()=>{(s.awayLog=s.awayLog||[]).push({start:s.away,end:Date.now()});s.away=null;save();closeModals();render();toast(`${outSeat}번 복귀 완료`);};
+  if(ab) ab.onclick=()=>openAwayPick(s);
+  if(bb) bb.onclick=()=>{(s.awayLog=s.awayLog||[]).push({start:s.away,end:Date.now(),min:s.awayMin,reason:s.awayReason});s.away=null;s.awayMin=null;s.awayReason=null;save();closeModals();render();toast(`${outSeat}번 복귀 완료`);};
   $('#outAgree').checked=false; $('#outOk').disabled=true; show('#outModal');
+}
+function openAwayPick(s){
+  let why='';
+  const now=Date.now();
+  $('#awayArea').innerHTML=`<div class="awaypick">
+    <div class="lbl">① 어디 가나요?</div>
+    <div class="chips" id="awR">${awayReasons().map(r=>`<button class="chip" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+    <div class="lbl" style="margin-top:6px">② 언제까지 돌아올까요?</div>
+    <div class="tbtns" id="awT">${awayOpts().map(m=>`<button data-m="${m}" disabled>${m}분<small>${hm(now+m*60000)}까지</small></button>`).join('')}</div>
+  </div><div class="hint" style="text-align:center">고른 시간 안에 돌아와서 내 좌석을 누르고 '돌아왔어요'를 눌러야 해요.</div>`;
+  $('#awR').onclick=e=>{const c=e.target.closest('[data-r]');if(!c)return;why=c.dataset.r;
+    document.querySelectorAll('#awR .chip').forEach(x=>x.classList.toggle('on',x===c));
+    document.querySelectorAll('#awT button').forEach(b=>b.disabled=false);};
+  $('#awT').onclick=e=>{const b=e.target.closest('[data-m]');if(!b||b.disabled||!why)return;
+    s.away=Date.now();s.awayMin=+b.dataset.m;s.awayReason=why;save();closeModals();render();
+    toast(`${outSeat}번 ${why} · ${hm(s.away+awayMs(s))}까지 돌아오세요`);};
 }
 $('#outAgree').addEventListener('change',()=>{$('#outOk').disabled=!$('#outAgree').checked;});
 $('#outOk').addEventListener('click',()=>{
   const s=byId(db.active[outSeat]);
-  if(s){s.end=Date.now();s.endType='manual';if(s.away){(s.awayLog=s.awayLog||[]).push({start:s.away,end:s.end});s.away=null;}}
+  if(s){s.end=Date.now();s.endType='manual';if(s.away){(s.awayLog=s.awayLog||[]).push({start:s.away,end:s.end,min:s.awayMin,reason:s.awayReason});s.away=null;s.awayMin=null;s.awayReason=null;}}
   delete db.active[outSeat]; save(); closeModals(); render();
   toast(`${outSeat}번 좌석 퇴실 완료 · 수고했어요!`);
 });
@@ -581,7 +610,7 @@ function drawAdmin(){
   const B=$('#abody');
   if(tab==='now'){
     const act=Object.entries(db.active).map(([seat,sid])=>byId(sid)).filter(Boolean).sort((a,b)=>a.seat-b.seat);
-    B.innerHTML=`<div class="card"><h3>현재 사용 중 ${act.length}명 / ${db.settings.seatCount}석</h3>${act.length?`<table><tr><th>좌석</th><th>이름</th><th>입실</th><th>이용 시간</th><th></th></tr>${act.map(s=>`<tr><td><b>${s.seat}</b>번</td><td><b>${esc(s.name)}</b></td><td>${md(s.start)} ${hm(s.start)}</td><td>${dur(Date.now()-s.start)}${s.away?` <span class="tag auto">${hm(s.away)}부터 자리 비움</span>`:''}</td><td style="text-align:right"><button class="sbtn dan" data-kick="${s.seat}">강제 퇴실</button></td></tr>`).join('')}</table>`:'<div class="empty">사용 중인 좌석이 없습니다</div>'}</div>
+    B.innerHTML=`<div class="card"><h3>현재 사용 중 ${act.length}명 / ${db.settings.seatCount}석</h3>${act.length?`<table><tr><th>좌석</th><th>이름</th><th>입실</th><th>이용 시간</th><th></th></tr>${act.map(s=>`<tr><td><b>${s.seat}</b>번</td><td><b>${esc(s.name)}</b></td><td>${md(s.start)} ${hm(s.start)}</td><td>${dur(Date.now()-s.start)}${s.away?` <span class="tag auto">${esc(s.awayReason||'자리 비움')} · ${hm(s.away)}~${hm(s.away+awayMs(s))}</span>`:''}</td><td style="text-align:right"><button class="sbtn dan" data-kick="${s.seat}">강제 퇴실</button></td></tr>`).join('')}</table>`:'<div class="empty">사용 중인 좌석이 없습니다</div>'}</div>
     <div class="card"><h3>오늘 요약</h3>${todaySummary()}</div>`;
     B.querySelectorAll('[data-kick]').forEach(b=>b.onclick=()=>{
       const n=+b.dataset.kick; const s=byId(db.active[n]);
@@ -639,7 +668,8 @@ function drawAdmin(){
       <label>사용 불가 좌석</label><div><input class="sm" id="sDis" value="${(S.disabled||[]).join(', ')}" placeholder="예) 12, 30"><div class="hint">고장·수리 중인 좌석 번호를 쉼표로 구분</div></div>
       <label>입실 시작 시각</label><div><input class="sm" id="sOpen" type="time" value="${S.openTime}"><div class="hint">자동 퇴실 시각부터 이 시각 전까지는 입실할 수 없습니다 (두 시각을 같게 하면 24시간 입실 가능)</div></div>
       <label>자동 퇴실 시각</label><div><input class="sm" id="sClose" type="time" value="${S.closeTime}"><div class="hint">00:00 = 밤 12시(자정). 이 시각까지 퇴실 버튼을 안 누르면 자동 퇴실되고 '미퇴실'로 기록됩니다</div></div>
-      <label>자리 비움 허용 시간</label><div><input class="sm" id="sAway" type="number" min="5" max="120" value="${S.awayLimit}"> 분<div class="hint">'자리 비움'을 누르고 이 시간 안에 복귀하지 않으면 자동 퇴실됩니다</div></div>
+      <label>자리 비움 시간 선택지</label><div><input class="sm" id="sAwayOpt" value="${esc(S.awayOptions)}" placeholder="10,20,30,40"> 분<div class="hint">학생이 고를 수 있는 시간(쉼표로 구분). 가장 큰 값이 최대 허용 시간이 됩니다</div></div>
+      <label>자리 비움 사유</label><div><input class="sm" id="sAwayWhy" style="width:100%" value="${esc(S.awayReasons)}"><div class="hint">쉼표로 구분. 좌석에 짧게 표시되니 4글자 안팎으로 적어 주세요</div></div>
       <label>관리자 비밀번호</label><div><input class="sm" id="sPin" inputmode="numeric" maxlength="4" value="${S.pin}"><div class="hint">숫자 4자리 (처음 비밀번호: 0000 → 꼭 바꿔 주세요)</div></div>
     </div><div class="row" style="margin-top:16px"><button class="sbtn pri" id="sSave">설정 저장</button></div></div>
     <div class="card"><h3>구글 시트 연동 (선생님 원격 확인)</h3>
@@ -665,7 +695,7 @@ function drawAdmin(){
       const busyOver=Object.keys(db.active).map(Number).filter(n=>n>cnt);
       if(busyOver.length){alert(`사용 중인 좌석(${busyOver.join(', ')}번)이 있어 좌석 수를 줄일 수 없습니다`);return;}
       Object.assign(S,{title:$('#sTitle').value.trim()||'자습실',seatCount:cnt,cols:Math.max(3,Math.min(15,parseInt($('#sCols').value)||9)),
-        closeTime:$('#sClose').value||'00:00',openTime:$('#sOpen').value||'09:00',pin,awayLimit:Math.max(5,Math.min(120,parseInt($('#sAway').value)||30)),
+        closeTime:$('#sClose').value||'00:00',openTime:$('#sOpen').value||'09:00',pin,awayOptions:$('#sAwayOpt').value.trim()||'10,20,30,40',awayReasons:$('#sAwayWhy').value.trim()||'화장실,전화,식사,간식,질문·상담,기타',
         disabled:$('#sDis').value.split(/[,\s]+/).map(Number).filter(n=>n>=1&&n<=cnt&&!db.active[n])});
       save(); render(); toast('설정을 저장했습니다'); drawAdmin();
     };
@@ -743,12 +773,14 @@ $('#restoreFile').addEventListener('change',e=>{
    변경된 기록만 모아 Apps Script 웹앱으로 보냄. 실패하면 다음에 다시 보냄(기록은 태블릿에 그대로 남음) */
 var syncT=null, syncBusy=false, lastSnap=0, syncState=null;
 const END_LABEL={manual:'정상 퇴실',auto:'미퇴실(자동)',admin:'관리자 퇴실',move:'자리 이동',away:'자리비움 초과'};
-const sigOf=s=>[s.end||'',s.endType||'',s.away||'',(s.awayLog||[]).length,repOf(s.id).length].join('|');
+const sigOf=s=>[s.end||'',s.endType||'',s.away||'',s.awayReason||'',(s.awayLog||[]).length,repOf(s.id).length].join('|');
+function awaySummary(s){const l=[...(s.awayLog||[])];if(s.away)l.push({reason:s.awayReason,min:s.awayMin,now:true});
+  if(!l.length)return 0; return l.length+' ('+l.map(x=>(x.reason||'비움')+(x.min?' '+x.min+'분':'')+(x.late?' 초과':'')+(x.now?' 중':'')).join(', ')+')';}
 const repSig=r=>r.resolved?'1':'0';
 function logRow(s){
   const reps=repOf(s.id).map(x=>[...(x.types||[]),x.memo].filter(Boolean).join('/')).join('; ');
   const st=!s.end?(s.away?'자리 비움 중':'사용 중'):(END_LABEL[s.endType]||'');
-  return [ymd(s.start),s.seat,s.name,hm(s.start),s.end?hm(s.end):'',Math.round(((s.end||Date.now())-s.start)/60000),st,(s.awayLog||[]).length+(s.away?1:0),reps,s.id];
+  return [ymd(s.start),s.seat,s.name,hm(s.start),s.end?hm(s.end):'',Math.round(((s.end||Date.now())-s.start)/60000),st,awaySummary(s),reps,s.id];
 }
 function repRow(r){
   const p=prevUser(r);
@@ -760,7 +792,7 @@ function snapRows(){
     const s=db.active[n]&&byId(db.active[n]);
     if(dis.has(n)) return [n,seatZone(n),'사용 불가','','','',''];
     if(!s) return [n,seatZone(n),'빈 좌석','','','',''];
-    if(s.away) return [n,seatZone(n),'자리 비움',s.name,hm(s.start),dur(Date.now()-s.start),hm(s.away)+'부터 비움 · '+hm(s.away+awayMs())+'까지 복귀'];
+    if(s.away) return [n,seatZone(n),'자리 비움',s.name,hm(s.start),dur(Date.now()-s.start),(s.awayReason||'비움')+' · '+hm(s.away)+'부터 · '+hm(s.away+awayMs(s))+'까지 복귀'];
     return [n,seatZone(n),'사용 중',s.name,hm(s.start),dur(Date.now()-s.start),''];
   });
 }
@@ -796,7 +828,7 @@ setInterval(()=>syncNow(),60000);
 
 /* ================= 자동 업데이트 =================
    웹 주소로 열었을 때만 동작: 5분마다 새 버전을 확인하고, 아무 창도 열려 있지 않을 때 새로고침 */
-const APP_VERSION='2026-12-03.2';
+const APP_VERSION='2026-12-06.1';
 async function checkUpdate(){
   if(!/^https?:/.test(location.protocol)) return;
   if(document.querySelector('.scrim.on')||$('#admin').classList.contains('on')) return;
